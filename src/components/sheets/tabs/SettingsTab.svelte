@@ -292,33 +292,36 @@
           h2 {sharedProps.localize("Pricing")}
         +if("pricingOpen")
           div.settings-collapsible__body
-            div.form-group.settings-form-group
-              label(for="gas-sale-price-factor") {sharedProps.localize("SalePriceFactor")}
-              div.form-fields.settings-form-fields
-                input#gas-sale-price-factor(type="range" bind:value!="{ $config.salePriceFactor }" min="50" max="200" step="1" on:input!="{onSaleFactorInput}")
-                output.settings-value(for="gas-sale-price-factor") {formatFactor($config.salePriceFactor, 100)}%
-              p.notes.settings-notes Affects prices charged to buyers.
-            div.form-group.settings-form-group
-              label(for="gas-buy-price-factor") {sharedProps.localize("BuyPriceFactor")}
-              div.form-fields.settings-form-fields
-                input#gas-buy-price-factor(type="range" bind:value!="{ $config.buyPriceFactor }" min="50" max="200" step="1" on:input!="{onBuyFactorInput}")
-                output.settings-value(for="gas-buy-price-factor") {formatFactor($config.buyPriceFactor, 50)}%
-              p.notes.settings-notes Affects prices paid when buying from actors.
-            div.form-group.settings-form-group.settings-checkbox-group
-              label(for="gas-allow-item-price-overrides") {sharedProps.localize("AllowItemPriceOverrides")}
-              div.form-fields.settings-form-fields
-                button.settings-toggle(
-                  id="gas-allow-item-price-overrides"
-                  type="button"
-                  class:active!="{Boolean($config.allowItemPriceOverrides)}"
-                  aria-pressed!="{Boolean($config.allowItemPriceOverrides)}"
-                  aria-label!="{sharedProps.localize('AllowItemPriceOverrides')}"
-                  on:click!="{toggleItemPriceOverrides}"
-                )
-                  span.settings-toggle__track
-                    span.settings-toggle__thumb
-                  span.settings-toggle__state {Boolean($config.allowItemPriceOverrides) ? 'ON' : 'OFF'}
-              p.notes.settings-notes {sharedProps.localize("AllowItemPriceOverridesHelp")}
+            div.form-group.settings-form-group.flexrow.gap-10
+              label.settings-form-label(for="gas-sale-price-factor") {sharedProps.localize("SalePriceFactor")}
+              div.settings-control.flex2.flexcol
+                div.form-fields.settings-form-fields.flexrow
+                  input#gas-sale-price-factor(type="range" bind:value!="{ $config.salePriceFactor }" min="50" max="200" step="1" on:input!="{onSaleFactorInput}")
+                  output.settings-value(for="gas-sale-price-factor") {formatFactor($config.salePriceFactor, 100)}%
+                p.notes.settings-notes Affects prices charged to buyers.
+            div.form-group.settings-form-group.flexrow.gap-10
+              label.settings-form-label(for="gas-buy-price-factor") {sharedProps.localize("BuyPriceFactor")}
+              div.settings-control.flex2.flexcol
+                div.form-fields.settings-form-fields.flexrow
+                  input#gas-buy-price-factor(type="range" bind:value!="{ $config.buyPriceFactor }" min="50" max="200" step="1" on:input!="{onBuyFactorInput}")
+                  output.settings-value(for="gas-buy-price-factor") {formatFactor($config.buyPriceFactor, 50)}%
+                p.notes.settings-notes Affects prices paid when buying from actors.
+            div.form-group.settings-form-group.settings-checkbox-group.flexrow.gap-10
+              label.settings-form-label(for="gas-allow-item-price-overrides") {sharedProps.localize("AllowItemPriceOverrides")}
+              div.settings-control.flex2.flexcol
+                div.form-fields.settings-form-fields.flexrow
+                  button.settings-toggle(
+                    id="gas-allow-item-price-overrides"
+                    type="button"
+                    class:active!="{Boolean($config.allowItemPriceOverrides)}"
+                    aria-pressed!="{Boolean($config.allowItemPriceOverrides)}"
+                    aria-label!="{sharedProps.localize('AllowItemPriceOverrides')}"
+                    on:click!="{toggleItemPriceOverrides}"
+                  )
+                    span.settings-toggle__track
+                      span.settings-toggle__thumb
+                    span.settings-toggle__state {Boolean($config.allowItemPriceOverrides) ? 'ON' : 'OFF'}
+                p.notes.settings-notes {sharedProps.localize("AllowItemPriceOverridesHelp")}
 
       //- Vendor funds collapsible (peer of Pricing)
       section.settings-collapsible
@@ -426,20 +429,23 @@
   :global(.settings-tab input[type="range"])
     padding: 0
 
-  // Foundry-style form rows for the shop-specific settings.
+  // Wrapping flex rows keep labels and controls usable in compact sheet widths.
   .settings-form-group
-    display: grid
-    grid-template-columns: minmax(10rem, 0.9fr) minmax(0, 2fr)
-    column-gap: 1rem
-    row-gap: 0.3rem
     align-items: center
+    flex-wrap: wrap
 
-    > label
+    > .settings-form-label
+      flex: 1 1 10rem
+      min-width: 0
       margin: 0
       font-weight: 600
 
+  .settings-control
+    flex: 2 1 14rem
+    min-width: 0
+    gap: 0.3rem
+
   .settings-form-fields
-    display: flex
     align-items: center
     gap: 0.75rem
     min-width: 0
@@ -455,7 +461,6 @@
     font-weight: 600
 
   .settings-notes
-    grid-column: 2
     margin: 0
     color: color-mix(in srgb, var(--gas-color-text) 72%, transparent)
     font-size: 0.85em
@@ -522,13 +527,6 @@
       font-weight: 700
       letter-spacing: 0.04em
       text-align: center
-
-  @media (max-width: 520px)
-    .settings-form-group
-      grid-template-columns: 1fr
-
-    .settings-notes
-      grid-column: 1
 
   .settings-collapsible
     border: 1px solid var(--gas-tab-inactive-border)
