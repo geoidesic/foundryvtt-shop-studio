@@ -8,7 +8,7 @@
   import { getComparablePriceValue } from "~/src/helpers/currency.js";
   import { localize } from "~/src/helpers/utility";
   import { MODULE_ID } from "~/src/helpers/constants";
-  import { formatPrice as formatCurrencyPrice, getEffectiveItemPrice, makeBasketPrice } from "~/src/helpers/currency.js";
+  import { formatPrice as formatCurrencyPrice, getEffectiveItemPrice, getItemSystemPrice, makeBasketPrice } from "~/src/helpers/currency.js";
   import { getConfiguredListableItemTypes } from "~/src/helpers/itemSources";
   import { requestBasketUpdate, requestSell } from "~/src/helpers/shopSocket.js";
   import { shopSocketState } from "~/src/stores/basketState.js";
@@ -33,7 +33,7 @@
   const sortQuery = createSortQuery({
     defaultKey: "name",
     defaultDirection: "asc",
-    resolvers: { price: (item) => getComparablePriceValue(item?.system?.price) },
+    resolvers: { price: (item) => getComparablePriceValue(getItemSystemPrice(item)) },
   });
 
   const input = {

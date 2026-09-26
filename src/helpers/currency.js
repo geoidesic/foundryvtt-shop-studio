@@ -49,8 +49,18 @@ function isDenominationMap(value) {
 
 function cleanDenominationMap(value, factor = 1) {
   return Object.fromEntries(Object.entries(value ?? {})
-    .map(([denomination, amount]) => [denomination, Number(amount) * factor])
+    .map(([denomination, amount]) => [denomination, truncateCurrency(Number(amount) * factor)])
     .filter(([, amount]) => Number.isFinite(amount) && amount > 0));
+}
+
+function truncateCurrency(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.trunc((numeric + Number.EPSILON) * 100) / 100 : 0;
+}
+
+function formatCurrencyAmount(value) {
+  const truncated = truncateCurrency(value);
+  return Number.isInteger(truncated) ? String(truncated) : truncated.toFixed(2);
 }
 
 function getCurrencyNamespaceConfig() {
@@ -111,7 +121,7 @@ export function normalizePrice(price) {
 
   if (typeof price === 'number') {
     return {
-      value: Number.isFinite(price) ? price : 0,
+      value: truncateCurrency(price),
       denomination: getDefaultCurrency(),
       source: price,
     };
@@ -120,7 +130,7 @@ export function normalizePrice(price) {
   if (typeof price === 'string') {
     const value = Number(price);
     return {
-      value: Number.isFinite(value) ? value : 0,
+      value: truncateCurrency(value),
       denomination: getDefaultCurrency(),
       source: price,
     };
@@ -141,7 +151,7 @@ export function normalizePrice(price) {
     const denomination = price.denomination ?? price.currency ?? getDefaultCurrency();
     return {
       ...price,
-      value: Number.isFinite(value) ? value : 0,
+      value: truncateCurrency(value),
       denomination,
       source: price,
     };
@@ -152,6 +162,25 @@ export function normalizePrice(price) {
     denomination: getDefaultCurrency(),
     source: price,
   };
+}
+
+/**
+ * Read an item's price across common system schemas, including SURGE's
+ * scalar `system.price` plus `system.priceUnits` representation.
+ * @param {object} item - Item document or plain item data
+ * @returns {*}
+ */
+export function getItemSystemPrice(item) {
+  const system = item?.system ?? item ?? {};
+  const price = system.price;
+  if (isPlainObject(price) || typeof price === 'number') return price;
+  if (typeof price === 'string' && price.trim() !== '') {
+    return {
+      value: Number(price),
+      denomination: system.priceUnits ?? system.priceUnit ?? system.currency,
+    };
+  }
+  return price;
 }
 
 export function getPriceValue(price) {
@@ -204,7 +233,7 @@ export function applyPriceFactor(price, factorPercent = 100) {
 
   return {
     ...normalized,
-    value: normalized.value * multiplier,
+    value: truncateCurrency(normalized.value * multiplier),
   };
 }
 
@@ -213,7 +242,7 @@ export function formatPrice(price) {
   if (isDenominationMap(normalized.value)) {
     const formatted = Object.entries(normalized.value)
       .reverse()
-      .map(([denomination, amount]) => `${amount} ${getCurrencyLabel(denomination)}`)
+      .map(([denomination, amount]) => `${formatCurrencyAmount(amount)} ${getCurrencyLabel(denomination)}`)
       .join(', ');
     const per = Number(normalized.per ?? 1);
     return per > 1 ? `${formatted} / ${per}` : formatted;
@@ -222,7 +251,9 @@ export function formatPrice(price) {
   if (!normalized.value) return '—';
 
   const label = getCurrencyLabel(normalized.denomination);
-  return label ? `${normalized.value} ${label}` : String(normalized.value);
+  const value = truncateCurrency(normalized.value);
+  const formattedValue = formatCurrencyAmount(value);
+  return label ? `${formattedValue} ${label}` : formattedValue;
 }
 
 export function multiplyPrice(price, quantity = 1) {
@@ -534,7 +565,7 @@ export async function deductActorCurrency(actor, price) {
  * @return {object} Normalized price the shop will pay
  */
 export function getBuyPrice(item, buyPriceFactor = 50) {
-  return applyPriceFactor(item?.system?.price, buyPriceFactor);
+  return applyPriceFactor(getItemSystemPrice(item), buyPriceFactor);
 }
 
 /**
@@ -605,7 +636,7 @@ export function getEffectiveItemPrice(shop, item, salePriceFactor = 100, allowOv
     const override = getItemPriceOverride(shop, item?.id);
     if (override) return override;
   }
-  return applyPriceFactor(item?.system?.price, salePriceFactor);
+  return applyPriceFactor(getItemSystemPrice(item), salePriceFactor);
 }
 
 /**

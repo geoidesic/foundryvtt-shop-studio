@@ -13,6 +13,7 @@
     formatPrice as formatCurrencyPrice,
     getDefaultCurrency,
     getEffectiveItemPrice,
+    getItemSystemPrice,
     getItemPriceOverride,
     setItemPriceOverride,
   } from "~/src/helpers/currency.js";
@@ -33,7 +34,7 @@
   const sortQuery = createSortQuery({
     defaultKey: "name",
     defaultDirection: "asc",
-    resolvers: { price: (item) => getComparablePriceValue(item?.system?.price) },
+    resolvers: { price: (item) => getComparablePriceValue(getItemSystemPrice(item)) },
   });
   $: shopUuid = $Actor?.uuid ?? ($Actor?.id ? `Actor.${$Actor.id}` : null);
   $: socketShopState = shopUuid ? $shopSocketState.get(shopUuid) : null;
@@ -236,7 +237,7 @@
   }
 
   function getItemBasePrice(item) {
-    return applyPriceFactor(item?.system?.price, sharedProps.salePriceFactor ?? 100);
+    return applyPriceFactor(getItemSystemPrice(item), sharedProps.salePriceFactor ?? 100);
   }
 
   function getItemOverrideDraft(item) {

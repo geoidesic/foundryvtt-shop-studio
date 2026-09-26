@@ -47,6 +47,7 @@ function extractPackItems(pack, entries) {
     'system.price.value',
     'system.price.denomination',
     'system.price.per',
+    'system.priceUnits',
     'system.quantity'
   ];
 
@@ -92,6 +93,7 @@ export async function loadCatalogItems() {
       'system.price.value',
       'system.price.denomination',
       'system.price.per',
+      'system.priceUnits',
       'system.quantity'
     ];
 
