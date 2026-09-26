@@ -22,14 +22,8 @@
   $: provisionMode = $config.provisionMode ?? 'rolltable';
   $: compendiumProvision = Array.isArray($config.compendiumProvision) ? $config.compendiumProvision : [];
   $: hasCompendiumSources = hasItemSourcesAssigned();
-
-  // Collapsible state
-  let pricingOpen = true;
-  let provisioningOpen = true;
-
   $: listableTypes = getConfiguredListableItemTypes();
 
-  // Ensure every listable type has a compendium provision entry (default quantity 0).
   $: compendiumRows = listableTypes.map((type) => {
     const existing = compendiumProvision.find((entry) => entry.type === type.type);
     return {
@@ -38,6 +32,11 @@
       quantity: existing ? Number(existing.quantity ?? 0) : 0,
     };
   });
+
+
+  // Collapsible state
+  let pricingOpen = true;
+  let provisioningOpen = true;
 
   function formatFactor(value, fallback) {
     const factor = Number(value ?? fallback);
@@ -206,7 +205,6 @@
       ui.notifications.warn(sharedProps.localize('NoItemSourcesConfigured'));
       return;
     }
-
     const next = provisionMode === 'compendium' ? 'rolltable' : 'compendium';
     config.update((current) => ({ ...current, provisionMode: next }));
     sharedProps.onProvisionModeChange?.(next);

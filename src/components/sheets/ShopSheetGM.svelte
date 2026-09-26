@@ -298,11 +298,6 @@ const application = getContext('#external').application;
       return [];
     }
 
-    const typeToQuantity = new Map();
-    for (const entry of entries) {
-      typeToQuantity.set(entry.type, (typeToQuantity.get(entry.type) ?? 0) + Number(entry.quantity ?? 0));
-    }
-
     const pool = [];
     for (const pack of packs) {
       let index;
@@ -313,7 +308,7 @@ const application = getContext('#external').application;
         continue;
       }
       for (const entry of index.values()) {
-        if (typeToQuantity.has(entry.type) && isItemTypeListable(entry.type)) {
+        if (isItemTypeListable(entry.type)) {
           pool.push({ pack, entry });
         }
       }

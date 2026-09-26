@@ -41,10 +41,13 @@ export function getItemTypeLabel(type) {
   const rawLabel = CONFIG?.Item?.typeLabels?.[type] || CONFIG?.Item?.typeHints?.[type];
   if (rawLabel) return game.i18n.localize(rawLabel);
 
+  const systemLabel = `TYPES.Item.${type}`;
+  if (game?.i18n?.has?.(systemLabel)) return game.i18n.localize(systemLabel);
+
   try {
     return game.i18n.localize(type);
   } catch (_) {
-    return type;
+    return type.charAt(0).toUpperCase() + type.slice(1);
   }
 }
 
