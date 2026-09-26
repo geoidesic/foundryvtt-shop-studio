@@ -30,6 +30,41 @@ export const DEFAULT_SHOP_CONFIGURATION = Object.freeze({
   compendiumProvision: []
 });
 
+function getAvailableActorTypes() {
+  const actorTypes = game?.system?.documentTypes?.Actor;
+  const types = Array.isArray(actorTypes) ? actorTypes : Object.keys(actorTypes ?? {});
+  const canonicalTypes = new Map();
+
+  for (const type of types) {
+    const normalizedType = type.toLowerCase();
+    const existingType = canonicalTypes.get(normalizedType);
+
+    // Prefer the system's conventional uppercase NPC key when both "npc"
+    // and "NPC" are exposed by a system.
+    if (!existingType || (normalizedType === 'npc' && type === 'NPC')) {
+      canonicalTypes.set(normalizedType, type);
+    }
+  }
+
+  return [...canonicalTypes.values()];
+}
+
 export function getShopActorType() {
-  return game.settings?.get?.(MODULE_ID, 'shopActorType') ?? SHOP_ACTOR_TYPE;
+  let configuredType;
+  try {
+    configuredType = game.settings?.get?.(MODULE_ID, 'shopActorType');
+  } catch {
+    configuredType = undefined;
+  }
+  const availableTypes = getAvailableActorTypes();
+
+  if (!availableTypes.length) return configuredType ?? SHOP_ACTOR_TYPE;
+
+  const configuredMatch = availableTypes.find(
+    type => type.toLowerCase() === String(configuredType ?? SHOP_ACTOR_TYPE).toLowerCase()
+  );
+  if (configuredMatch) return configuredMatch;
+
+  const npcMatch = availableTypes.find(type => type.toLowerCase() === SHOP_ACTOR_TYPE);
+  return npcMatch ?? availableTypes[0];
 }

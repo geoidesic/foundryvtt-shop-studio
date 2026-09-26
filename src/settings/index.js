@@ -1,26 +1,40 @@
 import { MODULE_ID } from '~/src/helpers/constants';
+import { getShopActorType } from '~/src/constants/shopConstants';
 import { safeGetSetting } from '~/src/helpers/utility';
 import ItemSourcesButton from './ItemSourcesButton';
 
 
 function getShopActorTypeChoices() {
   const systemActorTypes = game?.system?.documentTypes?.Actor ?? {};
-  const choices = {
-    npc: game.i18n.localize(`${MODULE_ID}.Setting.ShopActorType.NPC`),
-  };
-
   const actorTypes = Array.isArray(systemActorTypes)
     ? systemActorTypes.reduce((types, type) => ({ ...types, [type]: type }), {})
     : systemActorTypes;
+  const entries = Object.entries(actorTypes).reduce((uniqueEntries, entry) => {
+    const [type] = entry;
+    const existingIndex = uniqueEntries.findIndex(
+      ([existingType]) => existingType.toLowerCase() === type.toLowerCase()
+    );
 
-  for (const [type, label] of Object.entries(actorTypes)) {
-    // Always keep npc as the first option and add others dynamically
-    if (type !== 'npc') {
-      choices[type] = label;
+    if (existingIndex === -1) {
+      uniqueEntries.push(entry);
+    } else if (type === 'NPC') {
+      uniqueEntries[existingIndex] = entry;
     }
-  }
 
-  return choices;
+    return uniqueEntries;
+  }, []);
+  const npcEntry = entries.find(([type]) => type === 'NPC')
+    ?? entries.find(([type]) => type.toLowerCase() === 'npc');
+  const orderedEntries = npcEntry
+    ? [npcEntry, ...entries.filter(([type]) => type.toLowerCase() !== 'npc')]
+    : entries;
+
+  return Object.fromEntries(orderedEntries.map(([type, label]) => [
+    type,
+    type.toLowerCase() === 'npc'
+      ? game.i18n.localize(`${MODULE_ID}.Setting.ShopActorType.NPC`)
+      : label
+  ]));
 }
 
 export function confirmReload() {
@@ -138,7 +152,7 @@ function registerVendorFundsSettings() {
     hint: game.i18n.localize(`${MODULE_ID}.Setting.ShopActorType.Hint`),
     scope: 'world',
     config: true,
-    default: 'npc',
+    default: getShopActorType(),
     type: String,
     choices: getShopActorTypeChoices(),
     onChange: confirmReload,

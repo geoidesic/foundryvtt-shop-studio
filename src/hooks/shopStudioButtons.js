@@ -260,6 +260,20 @@ export const renderShopStudioSidebarButton = (app) => {
 };
 
 async function createOrOpenShop() {
+  const shopType = getShopActorType();
+  const actorTypes = game?.system?.documentTypes?.Actor;
+  const availableTypes = Array.isArray(actorTypes)
+    ? actorTypes
+    : Object.keys(actorTypes ?? {});
+  const hasShopType = availableTypes.some(type => type === shopType);
+
+  if (availableTypes.length && !hasShopType) {
+    ui.notifications.error(
+      `Shop Studio could not create a shop because "${shopType}" is not a valid Actor type. Ask the GM to select a valid Shop Actor Type in Configure Settings, then reload the world.`
+    );
+    return;
+  }
+
   try {
     // Count existing shops to derive an incrementing name
     const existingShops = game.actors.filter(a => a.isOwner && a.isShop);
@@ -268,7 +282,7 @@ async function createOrOpenShop() {
 
     const shopActor = await Actor.create({
       name: shopName,
-      type: getShopActorType(),
+      type: shopType,
       flags: {
         core: {
           sheetClass: `${MODULE_ID}.ShopActorSheet`
@@ -283,9 +297,16 @@ async function createOrOpenShop() {
       },
       img: 'icons/environment/settlement/warehouse-crates.webp'
     }, { renderSheet: true });
-    ui.notifications.info(`New shop "${shopName}" created and opened.`);
+    if (shopActor) {
+      ui.notifications.info(`New shop "${shopName}" created and opened.`);
+    }
   } catch (err) {
-    ui.notifications.error('Failed to create shop actor.');
+    const validationError = err?.name === 'DataModelValidationError'
+      || err?.message?.includes('is not a valid type');
+    const message = validationError
+      ? `Shop Studio could not create a shop because "${shopType}" is not a valid Actor type for this system. Ask the GM to select a valid Shop Actor Type in Configure Settings, then reload the world.`
+      : 'Failed to create shop actor.';
+    ui.notifications.error(message);
     console.error(err);
   }
 }
