@@ -21471,7 +21471,7 @@ class WelcomeAppShell extends SvelteComponent {
     flush();
   }
 }
-const version = "0.2.0";
+const version = "0.2.1";
 class WelcomeApplication extends SvelteApp {
   /**
    * Default Application options
@@ -29960,8 +29960,34 @@ const DEFAULT_SHOP_CONFIGURATION = Object.freeze({
   provisionMode: "rolltable",
   compendiumProvision: []
 });
+function getAvailableActorTypes() {
+  const actorTypes = game?.system?.documentTypes?.Actor;
+  const types = Array.isArray(actorTypes) ? actorTypes : Object.keys(actorTypes ?? {});
+  const canonicalTypes = /* @__PURE__ */ new Map();
+  for (const type of types) {
+    const normalizedType = type.toLowerCase();
+    const existingType = canonicalTypes.get(normalizedType);
+    if (!existingType || normalizedType === "npc" && type === "NPC") {
+      canonicalTypes.set(normalizedType, type);
+    }
+  }
+  return [...canonicalTypes.values()];
+}
 function getShopActorType() {
-  return game.settings?.get?.(MODULE_ID, "shopActorType") ?? SHOP_ACTOR_TYPE;
+  let configuredType;
+  try {
+    configuredType = game.settings?.get?.(MODULE_ID, "shopActorType");
+  } catch {
+    configuredType = void 0;
+  }
+  const availableTypes = getAvailableActorTypes();
+  if (!availableTypes.length) return configuredType ?? SHOP_ACTOR_TYPE;
+  const configuredMatch = availableTypes.find(
+    (type) => type.toLowerCase() === String(configuredType ?? SHOP_ACTOR_TYPE).toLowerCase()
+  );
+  if (configuredMatch) return configuredMatch;
+  const npcMatch = availableTypes.find((type) => type.toLowerCase() === SHOP_ACTOR_TYPE);
+  return npcMatch ?? availableTypes[0];
 }
 function getConfigNamespaceCandidates() {
   const systemId = game?.system?.id ?? "";
@@ -30002,7 +30028,15 @@ function isDenominationMap(value) {
   return isPlainObject(value) && Object.values(value).some((amount) => Number(amount) > 0) && Object.values(value).every((amount) => Number.isFinite(Number(amount)));
 }
 function cleanDenominationMap(value, factor = 1) {
-  return Object.fromEntries(Object.entries(value ?? {}).map(([denomination, amount]) => [denomination, Number(amount) * factor]).filter(([, amount]) => Number.isFinite(amount) && amount > 0));
+  return Object.fromEntries(Object.entries(value ?? {}).map(([denomination, amount]) => [denomination, truncateCurrency(Number(amount) * factor)]).filter(([, amount]) => Number.isFinite(amount) && amount > 0));
+}
+function truncateCurrency(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.trunc((numeric + Number.EPSILON) * 100) / 100 : 0;
+}
+function formatCurrencyAmount(value) {
+  const truncated = truncateCurrency(value);
+  return Number.isInteger(truncated) ? String(truncated) : truncated.toFixed(2);
 }
 function getCurrencyNamespaceConfig() {
   for (const namespace of getConfigNamespaceCandidates()) {
@@ -30046,7 +30080,7 @@ function normalizePrice(price) {
   }
   if (typeof price === "number") {
     return {
-      value: Number.isFinite(price) ? price : 0,
+      value: truncateCurrency(price),
       denomination: getDefaultCurrency(),
       source: price
     };
@@ -30054,7 +30088,7 @@ function normalizePrice(price) {
   if (typeof price === "string") {
     const value = Number(price);
     return {
-      value: Number.isFinite(value) ? value : 0,
+      value: truncateCurrency(value),
       denomination: getDefaultCurrency(),
       source: price
     };
@@ -30073,7 +30107,7 @@ function normalizePrice(price) {
     const denomination = price.denomination ?? price.currency ?? getDefaultCurrency();
     return {
       ...price,
-      value: Number.isFinite(value) ? value : 0,
+      value: truncateCurrency(value),
       denomination,
       source: price
     };
@@ -30083,6 +30117,18 @@ function normalizePrice(price) {
     denomination: getDefaultCurrency(),
     source: price
   };
+}
+function getItemSystemPrice(item) {
+  const system = item?.system ?? item ?? {};
+  const price = system.price;
+  if (isPlainObject(price) || typeof price === "number") return price;
+  if (typeof price === "string" && price.trim() !== "") {
+    return {
+      value: Number(price),
+      denomination: system.priceUnits ?? system.priceUnit ?? system.currency
+    };
+  }
+  return price;
 }
 function getComparablePriceValue(price) {
   const normalized = normalizePrice(price);
@@ -30120,19 +30166,21 @@ function applyPriceFactor(price, factorPercent = 100) {
   }
   return {
     ...normalized,
-    value: normalized.value * multiplier
+    value: truncateCurrency(normalized.value * multiplier)
   };
 }
 function formatPrice(price) {
   const normalized = normalizePrice(price);
   if (isDenominationMap(normalized.value)) {
-    const formatted = Object.entries(normalized.value).reverse().map(([denomination, amount]) => `${amount} ${getCurrencyLabel(denomination)}`).join(", ");
+    const formatted = Object.entries(normalized.value).reverse().map(([denomination, amount]) => `${formatCurrencyAmount(amount)} ${getCurrencyLabel(denomination)}`).join(", ");
     const per = Number(normalized.per ?? 1);
     return per > 1 ? `${formatted} / ${per}` : formatted;
   }
   if (!normalized.value) return "—";
   const label = getCurrencyLabel(normalized.denomination);
-  return label ? `${normalized.value} ${label}` : String(normalized.value);
+  const value = truncateCurrency(normalized.value);
+  const formattedValue = formatCurrencyAmount(value);
+  return label ? `${formattedValue} ${label}` : formattedValue;
 }
 function multiplyPrice(price, quantity = 1) {
   const normalized = normalizePrice(price);
@@ -30218,67 +30266,46 @@ function deductCurrencyPart(currency, amount, denomination) {
   if (requestedAmount <= 0) return { success: true, currency, remainder: 0 };
   const baseConversion = getCurrencyConversion(denomination);
   if (!baseConversion) {
-    const available = getCurrencyValue(currency, denomination);
-    if (available < requestedAmount) {
-      return { success: false, currency, remainder: requestedAmount - available };
+    const available2 = getCurrencyValue(currency, denomination);
+    if (available2 < requestedAmount) {
+      return { success: false, currency, remainder: requestedAmount - available2 };
     }
-    currency[denomination] = roundCurrency(available - requestedAmount);
+    currency[denomination] = roundCurrency(available2 - requestedAmount);
     return { success: true, currency, remainder: 0 };
   }
+  const available = totalCurrencyInDenomination(currency, denomination);
+  if (available + 1e-6 < requestedAmount) {
+    return { success: false, currency, remainder: requestedAmount - available };
+  }
   const currenciesWithConversions = getCurrencyEntriesWithConversions();
-  const smallestConversion = Math.min(...currenciesWithConversions.map(([, conversion]) => conversion));
-  if (Number.isFinite(smallestConversion) && smallestConversion > 0) {
-    const unitScale = 1 / smallestConversion;
-    const toUnits = (value) => Math.round(Number(value) * unitScale);
-    const availableUnits = currenciesWithConversions.reduce((sum, [heldDenomination]) => {
-      const conversion = getCurrencyConversion(heldDenomination);
-      return sum + toUnits(getCurrencyValue(currency, heldDenomination) * conversion);
-    }, 0);
-    const requestedUnits = toUnits(requestedAmount * baseConversion);
-    if (availableUnits >= requestedUnits) {
-      let remainingUnits = availableUnits - requestedUnits;
-      const nextCurrency = {};
-      for (const [heldDenomination, conversion] of currenciesWithConversions.sort(([, left], [, right]) => right - left)) {
-        const denominationUnits = toUnits(conversion);
-        const count = Math.floor(remainingUnits / denominationUnits);
-        if (count > 0) {
-          nextCurrency[heldDenomination] = count;
-          remainingUnits -= count * denominationUnits;
-        }
-      }
-      if (remainingUnits === 0) return { success: true, currency: nextCurrency, remainder: 0 };
+  const ordered = [...currenciesWithConversions].sort(([, left], [, right]) => left - right);
+  const nextCurrency = foundry.utils.deepClone(currency);
+  for (const [heldDenomination] of ordered) {
+    nextCurrency[heldDenomination] = 0;
+  }
+  let remaining = roundCurrency(available - requestedAmount);
+  for (const [heldDenomination, conversion] of ordered) {
+    const coinValue = baseConversion / conversion;
+    if (!(coinValue > 0)) continue;
+    const count = Math.floor(remaining / coinValue + 1e-6);
+    if (count > 0) {
+      nextCurrency[heldDenomination] = count;
+      remaining = roundCurrency(remaining - count * coinValue);
     }
   }
-  const currencies = getCurrencyEntriesWithConversions().filter(([heldDenomination]) => heldDenomination !== denomination).sort(([, left], [, right]) => right - left);
-  currencies.unshift([denomination, baseConversion]);
-  let passes = currencies.length;
-  while (passes > 0) {
-    const nextCurrency = foundry.utils.deepClone(currency);
-    let remainder = requestedAmount;
-    for (const [heldDenomination, conversion] of currencies) {
-      nextCurrency[heldDenomination] ??= 0;
-      const multiplier = conversion / baseConversion;
-      const heldAmount = getCurrencyValue(nextCurrency, heldDenomination);
-      const deduct = Math.min(heldAmount, Math.floor(remainder * multiplier + 1e-6));
-      remainder = roundCurrency(remainder - deduct / multiplier);
-      nextCurrency[heldDenomination] = roundCurrency(heldAmount - deduct);
-      if (remainder > 1e-6 && conversion < baseConversion && nextCurrency[heldDenomination] > 0) {
-        const rate = Math.floor(baseConversion / conversion);
-        const breaks = Math.min(nextCurrency[heldDenomination], Math.ceil(remainder / rate));
-        nextCurrency[heldDenomination] = roundCurrency(nextCurrency[heldDenomination] - breaks);
-        nextCurrency[denomination] = roundCurrency(getCurrencyValue(nextCurrency, denomination) + breaks * rate);
-        const change = Math.min(getCurrencyValue(nextCurrency, denomination), remainder);
-        remainder = roundCurrency(remainder - change);
-        nextCurrency[denomination] = roundCurrency(getCurrencyValue(nextCurrency, denomination) - change);
-      }
-      if (Math.abs(remainder) <= 1e-6) {
-        return { success: true, currency: nextCurrency, remainder: 0 };
+  if (Math.abs(remaining) > 1e-6) {
+    const smallest = ordered[ordered.length - 1];
+    if (smallest) {
+      const [heldDenomination, conversion] = smallest;
+      const coinValue = baseConversion / conversion;
+      if (coinValue > 0) {
+        nextCurrency[heldDenomination] = roundCurrency(
+          (nextCurrency[heldDenomination] ?? 0) + remaining / coinValue
+        );
       }
     }
-    currencies.push(currencies.shift());
-    passes -= 1;
   }
-  return { success: false, currency, remainder: requestedAmount };
+  return { success: true, currency: nextCurrency, remainder: 0 };
 }
 function priceParts(price) {
   if (Array.isArray(price)) {
@@ -30382,7 +30409,7 @@ async function deductActorCurrency(actor, price) {
   return payment;
 }
 function getBuyPrice(item, buyPriceFactor = 50) {
-  return applyPriceFactor(item?.system?.price, buyPriceFactor);
+  return applyPriceFactor(getItemSystemPrice(item), buyPriceFactor);
 }
 function getItemPriceOverrides(shop) {
   const overrides = shop?.getFlag?.(MODULE_ID, SHOP_FLAG_KEYS.itemPrices);
@@ -30411,7 +30438,7 @@ function getEffectiveItemPrice(shop, item, salePriceFactor = 100, allowOverrides
     const override = getItemPriceOverride(shop, item?.id);
     if (override) return override;
   }
-  return applyPriceFactor(item?.system?.price, salePriceFactor);
+  return applyPriceFactor(getItemSystemPrice(item), salePriceFactor);
 }
 async function addActorCurrency(actor, price) {
   const coins = getCoinMap(price);
@@ -30491,10 +30518,12 @@ function getAvailableItemTypes() {
 function getItemTypeLabel(type) {
   const rawLabel = CONFIG?.Item?.typeLabels?.[type] || CONFIG?.Item?.typeHints?.[type];
   if (rawLabel) return game.i18n.localize(rawLabel);
+  const systemLabel = `TYPES.Item.${type}`;
+  if (game?.i18n?.has?.(systemLabel)) return game.i18n.localize(systemLabel);
   try {
     return game.i18n.localize(type);
   } catch (_) {
-    return type;
+    return type.charAt(0).toUpperCase() + type.slice(1);
   }
 }
 function getAllItemCompendia$1() {
@@ -31596,7 +31625,7 @@ function instance$8($$self, $$props, $$invalidate) {
     defaultKey: "name",
     defaultDirection: "asc",
     resolvers: {
-      price: (item) => getComparablePriceValue(item?.system?.price)
+      price: (item) => getComparablePriceValue(getItemSystemPrice(item))
     }
   });
   const input = {
@@ -31768,7 +31797,7 @@ function instance$8($$self, $$props, $$invalidate) {
     return Boolean(getItemOverride(item));
   }
   function getItemBasePrice(item) {
-    return applyPriceFactor(item?.system?.price, sharedProps.salePriceFactor ?? 100);
+    return applyPriceFactor(getItemSystemPrice(item), sharedProps.salePriceFactor ?? 100);
   }
   function getItemOverrideDraft(item) {
     const override = getItemOverride(item);
@@ -32159,6 +32188,10 @@ function isShopEditing(actor) {
 }
 async function setShopEditing(actor, isEditing) {
   return actor?.setFlag?.(MODULE_ID, `${SHOP_FLAG_KEYS.identity}.isEditing`, Boolean(isEditing));
+}
+function isShopActor(actor) {
+  const identity2 = getShopIdentity(actor);
+  return identity2.isShop === true || identity2.kind === SHOP_IDENTITY_KIND;
 }
 function getShopConfiguration(actor) {
   const configuration = actor?.getFlag?.(MODULE_ID, SHOP_FLAG_KEYS.configuration) ?? actor?.getFlag?.(SHOP_FLAG_SCOPE, SHOP_FLAG_KEYS.configuration) ?? {};
@@ -32704,7 +32737,8 @@ async function applyPurchase({ requestId, shopId, shopUuid: requestedShopUuid, t
         errors.push(...credit.errors);
       }
       await appendShopTransactions(shop, transactions);
-      await shop.setFlag(MODULE_ID, `basket.${targetActorId}`, []);
+      const remainingBasket = sanitizeBasket(shop.getFlag(MODULE_ID, `basket.${targetActorId}`) ?? []).filter((entry) => entry.direction === "sell");
+      await shop.setFlag(MODULE_ID, `basket.${targetActorId}`, remainingBasket);
     }
   }
   const resultBasket = errors.length === 0 ? [] : basket;
@@ -32767,23 +32801,34 @@ async function applySell({ requestId, shopId, shopUuid, targetActorId, basket, u
         canAfford: fundsCheck.success,
         userId
       });
-      for (const entry of basket ?? []) {
+      const reservedByItem = indexBasket(
+        sanitizeBasket(shop.getFlag(MODULE_ID, `basket.${targetActorId}`) ?? [])
+      );
+      const sellEntries = (basket ?? []).map((entry) => {
+        const reserved = reservedByItem.get(entry.itemId);
+        return {
+          ...entry,
+          sourceActorId: entry.sourceActorId ?? reserved?.sourceActorId ?? targetActorId,
+          sourceItemData: entry.sourceItemData ?? reserved?.sourceItemData ?? null,
+          quantity: Number(entry.quantity ?? reserved?.quantity ?? 1),
+          price: entry.price ?? reserved?.price
+        };
+      });
+      for (const entry of sellEntries) {
         const sourceActor = resolveShopTargetActor(shop, entry.sourceActorId ?? targetActorId);
         if (!sourceActor) {
           errors.push(`Source actor for ${entry.itemName} not found`);
           continue;
         }
-        const sourceItem = sourceActor.items.get(entry.itemId);
-        if (!sourceItem) {
-          errors.push(`Item ${entry.itemName} not found on source actor`);
-          continue;
+        if (!entry.sourceItemData) {
+          const sourceItem = sourceActor.items.get(entry.itemId);
+          if (!sourceItem) {
+            errors.push(`Item ${entry.itemName} not found on source actor`);
+            continue;
+          }
+          entry.sourceItemData = sourceItem.toObject();
         }
         const qty = Number(entry.quantity ?? 1);
-        const available = Number(sourceItem.system?.quantity ?? 1);
-        if (available < qty) {
-          errors.push(`Insufficient quantity of ${entry.itemName} to sell`);
-          continue;
-        }
         if (qty <= 0) {
           errors.push(`Invalid quantity for ${entry.itemName}`);
         }
@@ -32792,21 +32837,27 @@ async function applySell({ requestId, shopId, shopUuid, targetActorId, basket, u
         errors.push("Shop cannot afford this sale");
       }
       if (errors.length === 0) {
-        for (const entry of basket ?? []) {
+        for (const entry of sellEntries) {
           const sourceActor = resolveShopTargetActor(shop, entry.sourceActorId ?? targetActorId);
-          const sourceItem = sourceActor.items.get(entry.itemId);
           const qty = Number(entry.quantity ?? 1);
-          const available = Number(sourceItem.system?.quantity ?? 1);
-          if (available > qty) {
-            await sourceActor.updateEmbeddedDocuments("Item", [
-              { _id: entry.itemId, "system.quantity": available - qty }
-            ]);
-          } else {
-            await sourceActor.deleteEmbeddedDocuments("Item", [entry.itemId]);
+          const reserved = reservedByItem.get(entry.itemId);
+          const alreadyReserved = Boolean(reserved?.sourceItemData);
+          if (!alreadyReserved && sourceActor) {
+            const sourceItem = sourceActor.items.get(entry.itemId);
+            if (sourceItem) {
+              const available = Number(sourceItem.system?.quantity ?? 1);
+              if (available > qty) {
+                await sourceActor.updateEmbeddedDocuments("Item", [
+                  { _id: entry.itemId, "system.quantity": available - qty }
+                ]);
+              } else {
+                await sourceActor.deleteEmbeddedDocuments("Item", [entry.itemId]);
+              }
+            }
           }
-          const itemData = sourceItem.toObject();
+          const itemData = foundry.utils.deepClone(entry.sourceItemData);
           delete itemData._id;
-          itemData.system.quantity = qty;
+          itemData.system = { ...itemData.system ?? {}, quantity: qty };
           await shop.createEmbeddedDocuments("Item", [itemData]);
           transactions.push({
             itemId: entry.itemId,
@@ -32837,7 +32888,8 @@ async function applySell({ requestId, shopId, shopUuid, targetActorId, basket, u
           errors.push(...credit.errors);
         }
         await appendShopTransactions(shop, transactions);
-        await shop.setFlag(MODULE_ID, `basket.${targetActorId}`, []);
+        const remainingBasket = sanitizeBasket(shop.getFlag(MODULE_ID, `basket.${targetActorId}`) ?? []).filter((entry) => entry.direction !== "sell");
+        await shop.setFlag(MODULE_ID, `basket.${targetActorId}`, remainingBasket);
       }
     }
   }
@@ -35173,14 +35225,15 @@ function get_each_context_2(ctx, list, i) {
   return child_ctx;
 }
 function create_if_block_9(ctx) {
-  let div6;
-  let div1;
+  let div9;
+  let div2;
   let label0;
   let t0_value = (
     /*sharedProps*/
     ctx[0].localize("SalePriceFactor") + ""
   );
   let t0;
+  let div1;
   let div0;
   let input0;
   let output0;
@@ -35192,14 +35245,15 @@ function create_if_block_9(ctx) {
   let t1;
   let t2;
   let p0;
-  let div3;
+  let div5;
   let label1;
   let t4_value = (
     /*sharedProps*/
     ctx[0].localize("BuyPriceFactor") + ""
   );
   let t4;
-  let div2;
+  let div4;
+  let div3;
   let input1;
   let output1;
   let t5_value = formatFactor(
@@ -35210,14 +35264,15 @@ function create_if_block_9(ctx) {
   let t5;
   let t6;
   let p1;
-  let div5;
+  let div8;
   let label2;
   let t8_value = (
     /*sharedProps*/
     ctx[0].localize("AllowItemPriceOverrides") + ""
   );
   let t8;
-  let div4;
+  let div7;
+  let div6;
   let button;
   let span1;
   let span2;
@@ -35238,10 +35293,11 @@ function create_if_block_9(ctx) {
   let dispose;
   return {
     c() {
-      div6 = element("div");
-      div1 = element("div");
+      div9 = element("div");
+      div2 = element("div");
       label0 = element("label");
       t0 = text(t0_value);
+      div1 = element("div");
       div0 = element("div");
       input0 = element("input");
       output0 = element("output");
@@ -35249,58 +35305,62 @@ function create_if_block_9(ctx) {
       t2 = text("%");
       p0 = element("p");
       p0.textContent = "Affects prices charged to buyers.";
-      div3 = element("div");
+      div5 = element("div");
       label1 = element("label");
       t4 = text(t4_value);
-      div2 = element("div");
+      div4 = element("div");
+      div3 = element("div");
       input1 = element("input");
       output1 = element("output");
       t5 = text(t5_value);
       t6 = text("%");
       p1 = element("p");
       p1.textContent = "Affects prices paid when buying from actors.";
-      div5 = element("div");
+      div8 = element("div");
       label2 = element("label");
       t8 = text(t8_value);
-      div4 = element("div");
+      div7 = element("div");
+      div6 = element("div");
       button = element("button");
       span1 = element("span");
-      span1.innerHTML = `<span class="settings-toggle__thumb svelte-FOU-12etkyn"></span>`;
+      span1.innerHTML = `<span class="settings-toggle__thumb svelte-FOU-1a79z2c"></span>`;
       span2 = element("span");
       t9 = text(t9_value);
       p2 = element("p");
       t10 = text(t10_value);
+      attr(label0, "class", "settings-form-label svelte-FOU-1a79z2c");
       attr(label0, "for", "gas-sale-price-factor");
-      attr(label0, "class", "svelte-FOU-12etkyn");
       attr(input0, "id", "gas-sale-price-factor");
       attr(input0, "type", "range");
       attr(input0, "min", "50");
       attr(input0, "max", "200");
       attr(input0, "step", "1");
-      attr(input0, "class", "svelte-FOU-12etkyn");
-      attr(output0, "class", "settings-value svelte-FOU-12etkyn");
+      attr(input0, "class", "svelte-FOU-1a79z2c");
+      attr(output0, "class", "settings-value svelte-FOU-1a79z2c");
       attr(output0, "for", "gas-sale-price-factor");
-      attr(div0, "class", "form-fields settings-form-fields svelte-FOU-12etkyn");
-      attr(p0, "class", "notes settings-notes svelte-FOU-12etkyn");
-      attr(div1, "class", "form-group settings-form-group svelte-FOU-12etkyn");
+      attr(div0, "class", "form-fields settings-form-fields flexrow svelte-FOU-1a79z2c");
+      attr(p0, "class", "notes settings-notes svelte-FOU-1a79z2c");
+      attr(div1, "class", "settings-control flex2 flexcol svelte-FOU-1a79z2c");
+      attr(div2, "class", "form-group settings-form-group flexrow gap-10 svelte-FOU-1a79z2c");
+      attr(label1, "class", "settings-form-label svelte-FOU-1a79z2c");
       attr(label1, "for", "gas-buy-price-factor");
-      attr(label1, "class", "svelte-FOU-12etkyn");
       attr(input1, "id", "gas-buy-price-factor");
       attr(input1, "type", "range");
       attr(input1, "min", "50");
       attr(input1, "max", "200");
       attr(input1, "step", "1");
-      attr(input1, "class", "svelte-FOU-12etkyn");
-      attr(output1, "class", "settings-value svelte-FOU-12etkyn");
+      attr(input1, "class", "svelte-FOU-1a79z2c");
+      attr(output1, "class", "settings-value svelte-FOU-1a79z2c");
       attr(output1, "for", "gas-buy-price-factor");
-      attr(div2, "class", "form-fields settings-form-fields svelte-FOU-12etkyn");
-      attr(p1, "class", "notes settings-notes svelte-FOU-12etkyn");
-      attr(div3, "class", "form-group settings-form-group svelte-FOU-12etkyn");
+      attr(div3, "class", "form-fields settings-form-fields flexrow svelte-FOU-1a79z2c");
+      attr(p1, "class", "notes settings-notes svelte-FOU-1a79z2c");
+      attr(div4, "class", "settings-control flex2 flexcol svelte-FOU-1a79z2c");
+      attr(div5, "class", "form-group settings-form-group flexrow gap-10 svelte-FOU-1a79z2c");
+      attr(label2, "class", "settings-form-label svelte-FOU-1a79z2c");
       attr(label2, "for", "gas-allow-item-price-overrides");
-      attr(label2, "class", "svelte-FOU-12etkyn");
-      attr(span1, "class", "settings-toggle__track svelte-FOU-12etkyn");
-      attr(span2, "class", "settings-toggle__state svelte-FOU-12etkyn");
-      attr(button, "class", "settings-toggle svelte-FOU-12etkyn");
+      attr(span1, "class", "settings-toggle__track svelte-FOU-1a79z2c");
+      attr(span2, "class", "settings-toggle__state svelte-FOU-1a79z2c");
+      attr(button, "class", "settings-toggle svelte-FOU-1a79z2c");
       attr(button, "id", "gas-allow-item-price-overrides");
       attr(button, "type", "button");
       attr(button, "aria-pressed", button_aria_pressed_value = Boolean(
@@ -35313,16 +35373,18 @@ function create_if_block_9(ctx) {
         /*$config*/
         ctx[5].allowItemPriceOverrides
       ));
-      attr(div4, "class", "form-fields settings-form-fields svelte-FOU-12etkyn");
-      attr(p2, "class", "notes settings-notes svelte-FOU-12etkyn");
-      attr(div5, "class", "form-group settings-form-group settings-checkbox-group svelte-FOU-12etkyn");
-      attr(div6, "class", "settings-collapsible__body svelte-FOU-12etkyn");
+      attr(div6, "class", "form-fields settings-form-fields flexrow svelte-FOU-1a79z2c");
+      attr(p2, "class", "notes settings-notes svelte-FOU-1a79z2c");
+      attr(div7, "class", "settings-control flex2 flexcol svelte-FOU-1a79z2c");
+      attr(div8, "class", "form-group settings-form-group settings-checkbox-group flexrow gap-10 svelte-FOU-1a79z2c");
+      attr(div9, "class", "settings-collapsible__body svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
-      insert(target, div6, anchor);
-      append(div6, div1);
-      append(div1, label0);
+      insert(target, div9, anchor);
+      append(div9, div2);
+      append(div2, label0);
       append(label0, t0);
+      append(div2, div1);
       append(div1, div0);
       append(div0, input0);
       set_input_value(
@@ -35334,29 +35396,31 @@ function create_if_block_9(ctx) {
       append(output0, t1);
       append(output0, t2);
       append(div1, p0);
-      append(div6, div3);
-      append(div3, label1);
+      append(div9, div5);
+      append(div5, label1);
       append(label1, t4);
-      append(div3, div2);
-      append(div2, input1);
+      append(div5, div4);
+      append(div4, div3);
+      append(div3, input1);
       set_input_value(
         input1,
         /*$config*/
         ctx[5].buyPriceFactor
       );
-      append(div2, output1);
+      append(div3, output1);
       append(output1, t5);
       append(output1, t6);
-      append(div3, p1);
-      append(div6, div5);
-      append(div5, label2);
+      append(div4, p1);
+      append(div9, div8);
+      append(div8, label2);
       append(label2, t8);
-      append(div5, div4);
-      append(div4, button);
+      append(div8, div7);
+      append(div7, div6);
+      append(div6, button);
       append(button, span1);
       append(button, span2);
       append(span2, t9);
-      append(div5, p2);
+      append(div7, p2);
       append(p2, t10);
       if (!mounted) {
         dispose = [
@@ -35474,7 +35538,7 @@ function create_if_block_9(ctx) {
     },
     d(detaching) {
       if (detaching) {
-        detach(div6);
+        detach(div9);
       }
       mounted = false;
       run_all(dispose);
@@ -35521,7 +35585,7 @@ function create_if_block_8(ctx) {
       attr(div0, "class", "flexrow gap-4");
       attr(button, "class", "glossy-button gold-light hover-shine");
       attr(button, "type", "button");
-      attr(div1, "class", "settings-collapsible__body svelte-FOU-12etkyn");
+      attr(div1, "class", "settings-collapsible__body svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, div1, anchor);
@@ -35628,8 +35692,8 @@ function create_each_block_2(ctx) {
       div2 = element("div");
       button1 = element("button");
       i1 = element("i");
-      attr(span, "class", "vendor-fund-label svelte-FOU-12etkyn");
-      attr(input, "class", "vendor-fund-input svelte-FOU-12etkyn");
+      attr(span, "class", "vendor-fund-label svelte-FOU-1a79z2c");
+      attr(input, "class", "vendor-fund-input svelte-FOU-1a79z2c");
       attr(input, "type", "number");
       attr(input, "min", "0");
       attr(input, "step", "1");
@@ -35795,7 +35859,7 @@ function create_if_block_1$1(ctx) {
       if (if_block0) if_block0.c();
       if_block0_anchor = empty();
       if (if_block1) if_block1.c();
-      attr(i, "class", "fas svelte-FOU-12etkyn");
+      attr(i, "class", "fas svelte-FOU-1a79z2c");
       toggle_class(
         i,
         "fa-toggle-on",
@@ -35808,8 +35872,8 @@ function create_if_block_1$1(ctx) {
         /*provisionMode*/
         ctx[6] !== "compendium"
       );
-      attr(span, "class", "provision-mode-toggle__label svelte-FOU-12etkyn");
-      attr(button, "class", "provision-mode-toggle__btn svelte-FOU-12etkyn");
+      attr(span, "class", "provision-mode-toggle__label svelte-FOU-1a79z2c");
+      attr(button, "class", "provision-mode-toggle__btn svelte-FOU-1a79z2c");
       attr(button, "type", "button");
       button.disabled = button_disabled_value = !/*hasCompendiumSources*/
       ctx[11] && /*provisionMode*/
@@ -35831,8 +35895,8 @@ function create_if_block_1$1(ctx) {
         /*provisionMode*/
         ctx[6] === "compendium"
       );
-      attr(div0, "class", "provision-mode-toggle svelte-FOU-12etkyn");
-      attr(div1, "class", "settings-collapsible__body svelte-FOU-12etkyn");
+      attr(div0, "class", "provision-mode-toggle svelte-FOU-1a79z2c");
+      attr(div1, "class", "settings-collapsible__body svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, div1, anchor);
@@ -36015,8 +36079,8 @@ function create_if_block_5(ctx) {
       t2 = text(t2_value);
       t3 = text(")");
       create_component(dropzone.$$.fragment);
-      attr(h3, "class", "svelte-FOU-12etkyn");
-      attr(div, "class", "rolltables-section svelte-FOU-12etkyn");
+      attr(h3, "class", "svelte-FOU-1a79z2c");
+      attr(div, "class", "rolltables-section svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, div, anchor);
@@ -36079,7 +36143,7 @@ function create_if_block_7(ctx) {
       for (let i = 0; i < each_blocks.length; i += 1) {
         each_blocks[i].c();
       }
-      attr(ul, "class", "rolltable-bucket__list svelte-FOU-12etkyn");
+      attr(ul, "class", "rolltable-bucket__list svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, ul, anchor);
@@ -36166,7 +36230,7 @@ function create_each_block_1$2(ctx) {
       i1 = element("i");
       button3 = element("button");
       i2 = element("i");
-      attr(img, "class", "rolltable-bucket__img svelte-FOU-12etkyn");
+      attr(img, "class", "rolltable-bucket__img svelte-FOU-1a79z2c");
       if (!src_url_equal(img.src, img_src_value = formatRollTableImage(
         /*rtUuid*/
         ctx[47]
@@ -36176,8 +36240,8 @@ function create_each_block_1$2(ctx) {
         /*rtUuid*/
         ctx[47]
       ));
-      attr(span, "class", "rolltable-bucket__name svelte-FOU-12etkyn");
-      attr(button0, "class", "rolltable-bucket__open svelte-FOU-12etkyn");
+      attr(span, "class", "rolltable-bucket__name svelte-FOU-1a79z2c");
+      attr(button0, "class", "rolltable-bucket__open svelte-FOU-1a79z2c");
       attr(button0, "type", "button");
       attr(
         button0,
@@ -36186,7 +36250,7 @@ function create_each_block_1$2(ctx) {
         ctx[49]
       );
       attr(i0, "class", "fa fa-minus");
-      attr(button1, "class", "rolltable-bucket__step svelte-FOU-12etkyn");
+      attr(button1, "class", "rolltable-bucket__step svelte-FOU-1a79z2c");
       attr(button1, "type", "button");
       attr(
         button1,
@@ -36197,7 +36261,7 @@ function create_each_block_1$2(ctx) {
       attr(button1, "data-delta", "-1");
       attr(button1, "data-tooltip", button1_data_tooltip_value = /*sharedProps*/
       ctx[0].localize("Decrease"));
-      attr(input, "class", "rolltable-bucket__count svelte-FOU-12etkyn");
+      attr(input, "class", "rolltable-bucket__count svelte-FOU-1a79z2c");
       attr(input, "type", "number");
       attr(input, "min", "1");
       attr(input, "step", "1");
@@ -36215,7 +36279,7 @@ function create_each_block_1$2(ctx) {
       attr(input, "aria-label", input_aria_label_value = /*sharedProps*/
       ctx[0].localize("RollCount"));
       attr(i1, "class", "fa fa-plus");
-      attr(button2, "class", "rolltable-bucket__step svelte-FOU-12etkyn");
+      attr(button2, "class", "rolltable-bucket__step svelte-FOU-1a79z2c");
       attr(button2, "type", "button");
       attr(
         button2,
@@ -36226,9 +36290,9 @@ function create_each_block_1$2(ctx) {
       attr(button2, "data-delta", "1");
       attr(button2, "data-tooltip", button2_data_tooltip_value = /*sharedProps*/
       ctx[0].localize("Increase"));
-      attr(div, "class", "rolltable-bucket__rolls svelte-FOU-12etkyn");
+      attr(div, "class", "rolltable-bucket__rolls svelte-FOU-1a79z2c");
       attr(i2, "class", "fa fa-trash");
-      attr(button3, "class", "rolltable-bucket__remove svelte-FOU-12etkyn");
+      attr(button3, "class", "rolltable-bucket__remove svelte-FOU-1a79z2c");
       attr(button3, "type", "button");
       attr(
         button3,
@@ -36238,7 +36302,7 @@ function create_each_block_1$2(ctx) {
       );
       attr(button3, "data-tooltip", button3_data_tooltip_value = /*sharedProps*/
       ctx[0].localize("Types.Actor.ActionButtons.Delete"));
-      attr(li, "class", "rolltable-bucket__entry svelte-FOU-12etkyn");
+      attr(li, "class", "rolltable-bucket__entry svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, li, anchor);
@@ -36356,7 +36420,7 @@ function create_if_block_6(ctx) {
     c() {
       p = element("p");
       p.textContent = "No roll tables configured. Drag some here to enable provisioning.";
-      attr(p, "class", "rolltable-bucket__empty svelte-FOU-12etkyn");
+      attr(p, "class", "rolltable-bucket__empty svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, p, anchor);
@@ -36458,8 +36522,8 @@ function create_if_block_2$1(ctx) {
       if (if_block0) if_block0.c();
       if_block0_anchor = empty();
       if (if_block1) if_block1.c();
-      attr(p, "class", "compendium-provision-hint svelte-FOU-12etkyn");
-      attr(div, "class", "compendium-provision-section svelte-FOU-12etkyn");
+      attr(p, "class", "compendium-provision-hint svelte-FOU-1a79z2c");
+      attr(div, "class", "compendium-provision-section svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, div, anchor);
@@ -36529,7 +36593,7 @@ function create_if_block_4$1(ctx) {
       for (let i = 0; i < each_blocks.length; i += 1) {
         each_blocks[i].c();
       }
-      attr(ul, "class", "compendium-provision__list svelte-FOU-12etkyn");
+      attr(ul, "class", "compendium-provision__list svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, ul, anchor);
@@ -36605,16 +36669,16 @@ function create_each_block$3(ctx) {
       input = element("input");
       button1 = element("button");
       i1 = element("i");
-      attr(span, "class", "compendium-provision__name svelte-FOU-12etkyn");
+      attr(span, "class", "compendium-provision__name svelte-FOU-1a79z2c");
       attr(i0, "class", "fa fa-minus");
-      attr(button0, "class", "compendium-provision__step svelte-FOU-12etkyn");
+      attr(button0, "class", "compendium-provision__step svelte-FOU-1a79z2c");
       attr(button0, "type", "button");
       attr(button0, "data-type", button0_data_type_value = /*row*/
       ctx[44].type);
       attr(button0, "data-delta", "-1");
       attr(button0, "data-tooltip", button0_data_tooltip_value = /*sharedProps*/
       ctx[0].localize("Decrease"));
-      attr(input, "class", "compendium-provision__count svelte-FOU-12etkyn");
+      attr(input, "class", "compendium-provision__count svelte-FOU-1a79z2c");
       attr(input, "type", "number");
       attr(input, "min", "0");
       attr(input, "step", "1");
@@ -36625,15 +36689,15 @@ function create_each_block$3(ctx) {
       attr(input, "aria-label", input_aria_label_value = /*sharedProps*/
       ctx[0].localize("Quantity"));
       attr(i1, "class", "fa fa-plus");
-      attr(button1, "class", "compendium-provision__step svelte-FOU-12etkyn");
+      attr(button1, "class", "compendium-provision__step svelte-FOU-1a79z2c");
       attr(button1, "type", "button");
       attr(button1, "data-type", button1_data_type_value = /*row*/
       ctx[44].type);
       attr(button1, "data-delta", "1");
       attr(button1, "data-tooltip", button1_data_tooltip_value = /*sharedProps*/
       ctx[0].localize("Increase"));
-      attr(div, "class", "compendium-provision__rolls svelte-FOU-12etkyn");
-      attr(li, "class", "compendium-provision__entry svelte-FOU-12etkyn");
+      attr(div, "class", "compendium-provision__rolls svelte-FOU-1a79z2c");
+      attr(li, "class", "compendium-provision__entry svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, li, anchor);
@@ -36729,7 +36793,7 @@ function create_if_block_3$1(ctx) {
     c() {
       p = element("p");
       t = text(t_value);
-      attr(p, "class", "compendium-provision__empty svelte-FOU-12etkyn");
+      attr(p, "class", "compendium-provision__empty svelte-FOU-1a79z2c");
     },
     m(target, anchor) {
       insert(target, p, anchor);
@@ -36762,8 +36826,8 @@ function create_if_block$3(ctx) {
       i = element("i");
       span = element("span");
       t = text(t_value);
-      attr(i, "class", "fas fa-triangle-exclamation svelte-FOU-12etkyn");
-      attr(p, "class", "provision-source-warning svelte-FOU-12etkyn");
+      attr(i, "class", "fas fa-triangle-exclamation svelte-FOU-1a79z2c");
+      attr(p, "class", "provision-source-warning svelte-FOU-1a79z2c");
       attr(p, "role", "status");
     },
     m(target, anchor) {
@@ -36868,43 +36932,43 @@ function create_fragment$6(ctx) {
       t3 = text(t3_value);
       button1 = element("button");
       button1.textContent = "Save Settings";
-      attr(i0, "class", "fas fa-chevron-down settings-collapsible__chevron svelte-FOU-12etkyn");
+      attr(i0, "class", "fas fa-chevron-down settings-collapsible__chevron svelte-FOU-1a79z2c");
       toggle_class(
         i0,
         "settings-collapsible__chevron--open",
         /*pricingOpen*/
         ctx[7]
       );
-      attr(h20, "class", "svelte-FOU-12etkyn");
-      attr(div0, "class", "settings-collapsible__summary no-drag svelte-FOU-12etkyn");
+      attr(h20, "class", "svelte-FOU-1a79z2c");
+      attr(div0, "class", "settings-collapsible__summary no-drag svelte-FOU-1a79z2c");
       attr(div0, "role", "button");
       attr(div0, "tabindex", "0");
-      attr(section0, "class", "settings-collapsible svelte-FOU-12etkyn");
-      attr(i1, "class", "fas fa-chevron-down settings-collapsible__chevron svelte-FOU-12etkyn");
+      attr(section0, "class", "settings-collapsible svelte-FOU-1a79z2c");
+      attr(i1, "class", "fas fa-chevron-down settings-collapsible__chevron svelte-FOU-1a79z2c");
       toggle_class(
         i1,
         "settings-collapsible__chevron--open",
         /*vendorFundsOpen*/
         ctx[9]
       );
-      attr(h21, "class", "svelte-FOU-12etkyn");
-      attr(div1, "class", "settings-collapsible__summary no-drag svelte-FOU-12etkyn");
+      attr(h21, "class", "svelte-FOU-1a79z2c");
+      attr(div1, "class", "settings-collapsible__summary no-drag svelte-FOU-1a79z2c");
       attr(div1, "role", "button");
       attr(div1, "tabindex", "0");
-      attr(section1, "class", "settings-collapsible svelte-FOU-12etkyn");
-      attr(i2, "class", "fas fa-chevron-down settings-collapsible__chevron svelte-FOU-12etkyn");
+      attr(section1, "class", "settings-collapsible svelte-FOU-1a79z2c");
+      attr(i2, "class", "fas fa-chevron-down settings-collapsible__chevron svelte-FOU-1a79z2c");
       toggle_class(
         i2,
         "settings-collapsible__chevron--open",
         /*provisioningOpen*/
         ctx[8]
       );
-      attr(h22, "class", "svelte-FOU-12etkyn");
-      attr(div2, "class", "settings-collapsible__summary no-drag svelte-FOU-12etkyn");
+      attr(h22, "class", "svelte-FOU-1a79z2c");
+      attr(div2, "class", "settings-collapsible__summary no-drag svelte-FOU-1a79z2c");
       attr(div2, "role", "button");
       attr(div2, "tabindex", "0");
-      attr(section2, "class", "settings-collapsible svelte-FOU-12etkyn");
-      attr(button0, "class", "provision-btn svelte-FOU-12etkyn");
+      attr(section2, "class", "settings-collapsible svelte-FOU-1a79z2c");
+      attr(button0, "class", "provision-btn svelte-FOU-1a79z2c");
       attr(button0, "type", "button");
       button0.disabled = button0_disabled_value = /*provisionMode*/
       ctx[6] === "compendium" && !/*hasCompendiumSources*/
@@ -37827,10 +37891,6 @@ function instance$5($$self, $$props, $$invalidate) {
       ui.notifications.warn(localize("NoItemSourcesConfigured") || "No item sources configured. Set them in module settings.");
       return [];
     }
-    const typeToQuantity = /* @__PURE__ */ new Map();
-    for (const entry of entries) {
-      typeToQuantity.set(entry.type, (typeToQuantity.get(entry.type) ?? 0) + Number(entry.quantity ?? 0));
-    }
     const pool = [];
     for (const pack of packs) {
       let index;
@@ -37841,7 +37901,7 @@ function instance$5($$self, $$props, $$invalidate) {
         continue;
       }
       for (const entry of index.values()) {
-        if (typeToQuantity.has(entry.type) && isItemTypeListable(entry.type)) {
+        if (isItemTypeListable(entry.type)) {
           pool.push({ pack, entry });
         }
       }
@@ -39197,7 +39257,7 @@ function instance$3($$self, $$props, $$invalidate) {
     defaultKey: "name",
     defaultDirection: "asc",
     resolvers: {
-      price: (item) => getComparablePriceValue(item?.system?.price)
+      price: (item) => getComparablePriceValue(getItemSystemPrice(item))
     }
   });
   const input = {
@@ -41553,16 +41613,25 @@ class ItemSourcesButton extends FormApplication {
 }
 function getShopActorTypeChoices() {
   const systemActorTypes = game?.system?.documentTypes?.Actor ?? {};
-  const choices = {
-    npc: game.i18n.localize(`${MODULE_ID}.Setting.ShopActorType.NPC`)
-  };
   const actorTypes = Array.isArray(systemActorTypes) ? systemActorTypes.reduce((types, type) => ({ ...types, [type]: type }), {}) : systemActorTypes;
-  for (const [type, label] of Object.entries(actorTypes)) {
-    if (type !== "npc") {
-      choices[type] = label;
+  const entries = Object.entries(actorTypes).reduce((uniqueEntries, entry) => {
+    const [type] = entry;
+    const existingIndex = uniqueEntries.findIndex(
+      ([existingType]) => existingType.toLowerCase() === type.toLowerCase()
+    );
+    if (existingIndex === -1) {
+      uniqueEntries.push(entry);
+    } else if (type === "NPC") {
+      uniqueEntries[existingIndex] = entry;
     }
-  }
-  return choices;
+    return uniqueEntries;
+  }, []);
+  const npcEntry = entries.find(([type]) => type === "NPC") ?? entries.find(([type]) => type.toLowerCase() === "npc");
+  const orderedEntries = npcEntry ? [npcEntry, ...entries.filter(([type]) => type.toLowerCase() !== "npc")] : entries;
+  return Object.fromEntries(orderedEntries.map(([type, label]) => [
+    type,
+    type.toLowerCase() === "npc" ? game.i18n.localize(`${MODULE_ID}.Setting.ShopActorType.NPC`) : label
+  ]));
 }
 function confirmReload() {
   const title = game.i18n.localize(`${MODULE_ID}.Setting.ReloadRequiredTitle`);
@@ -41603,6 +41672,22 @@ function registerUISettings() {
     scope: "world",
     config: true,
     default: true,
+    type: Boolean
+  });
+  game.settings.register(MODULE_ID, "defaultPlayerObserver", {
+    name: game.i18n.localize(`${MODULE_ID}.Setting.DefaultPlayerObserver.Name`),
+    hint: game.i18n.localize(`${MODULE_ID}.Setting.DefaultPlayerObserver.Hint`),
+    scope: "world",
+    config: true,
+    default: false,
+    type: Boolean
+  });
+  game.settings.register(MODULE_ID, "hideShopsFromActorDirectory", {
+    name: game.i18n.localize(`${MODULE_ID}.Setting.HideShopsFromActorDirectory.Name`),
+    hint: game.i18n.localize(`${MODULE_ID}.Setting.HideShopsFromActorDirectory.Hint`),
+    scope: "world",
+    config: true,
+    default: false,
     type: Boolean
   });
 }
@@ -41664,7 +41749,7 @@ function registerVendorFundsSettings() {
     hint: game.i18n.localize(`${MODULE_ID}.Setting.ShopActorType.Hint`),
     scope: "world",
     config: true,
-    default: "npc",
+    default: getShopActorType(),
     type: String,
     choices: getShopActorTypeChoices(),
     onChange: confirmReload
@@ -41920,13 +42005,23 @@ const renderShopStudioSidebarButton = (app) => {
   storeEventHandler(elementId, shopButton, "click", clickHandler);
 };
 async function createOrOpenShop() {
+  const shopType = getShopActorType();
+  const actorTypes = game?.system?.documentTypes?.Actor;
+  const availableTypes = Array.isArray(actorTypes) ? actorTypes : Object.keys(actorTypes ?? {});
+  const hasShopType = availableTypes.some((type) => type === shopType);
+  if (availableTypes.length && !hasShopType) {
+    ui.notifications.error(
+      `Shop Studio could not create a shop because "${shopType}" is not a valid Actor type. Ask the GM to select a valid Shop Actor Type in Configure Settings, then reload the world.`
+    );
+    return;
+  }
   try {
     const existingShops = game.actors.filter((a) => a.isOwner && a.isShop);
     const shopNumber = existingShops.length + 1;
     const shopName = `Shop ${shopNumber}`;
     const shopActor = await Actor.create({
       name: shopName,
-      type: getShopActorType(),
+      type: shopType,
       flags: {
         core: {
           sheetClass: `${MODULE_ID}.ShopActorSheet`
@@ -41941,10 +42036,40 @@ async function createOrOpenShop() {
       },
       img: "icons/environment/settlement/warehouse-crates.webp"
     }, { renderSheet: true });
-    ui.notifications.info(`New shop "${shopName}" created and opened.`);
+    if (shopActor) {
+      ui.notifications.info(`New shop "${shopName}" created and opened.`);
+    }
   } catch (err) {
-    ui.notifications.error("Failed to create shop actor.");
+    const validationError = err?.name === "DataModelValidationError" || err?.message?.includes("is not a valid type");
+    const message = validationError ? `Shop Studio could not create a shop because "${shopType}" is not a valid Actor type for this system. Ask the GM to select a valid Shop Actor Type in Configure Settings, then reload the world.` : "Failed to create shop actor.";
+    ui.notifications.error(message);
     console.error(err);
+  }
+}
+function getDirectoryRoot(app, html) {
+  if (html instanceof HTMLElement) return html;
+  if (html?.[0] instanceof HTMLElement) return html[0];
+  if (app?.element instanceof HTMLElement) return app.element;
+  if (app?.element?.[0] instanceof HTMLElement) return app.element[0];
+  return null;
+}
+function hideShopsFromPlayerActorDirectory(app, html) {
+  if (game.user?.isGM) return;
+  if (!safeGetSetting(MODULE_ID, "hideShopsFromActorDirectory", false)) return;
+  const root = getDirectoryRoot(app, html);
+  if (!root) return;
+  for (const actor of game.actors ?? []) {
+    if (!isShopActor(actor) && !actor?.isShop) continue;
+    const selectors = [
+      `[data-document-id="${actor.id}"]`,
+      `[data-entry-id="${actor.id}"]`,
+      `li.directory-item[data-document-id="${actor.id}"]`
+    ];
+    for (const selector of selectors) {
+      for (const node of root.querySelectorAll(selector)) {
+        node.remove();
+      }
+    }
   }
 }
 function onRenderTokenHUD(app, html, data) {
@@ -42008,6 +42133,16 @@ Hooks.once("init", (app, html, data) => {
         data2.flags[SHOP_FLAG_SCOPE][SHOP_FLAG_KEYS.configuration] = DEFAULT_SHOP_CONFIGURATION;
       }
       data2.img = "icons/environment/settlement/warehouse-crates.webp";
+      applyDefaultPlayerObserverOwnership(data2);
+    }
+  });
+  Hooks.on("preCreateActor", (document2, data2) => {
+    const identity2 = data2?.flags?.[SHOP_FLAG_SCOPE]?.[SHOP_FLAG_KEYS.identity] ?? document2?.flags?.[SHOP_FLAG_SCOPE]?.[SHOP_FLAG_KEYS.identity];
+    const isShopType = data2?.type === `${MODULE_ID}.shop` || identity2?.isShop === true || identity2?.kind === SHOP_IDENTITY_KIND;
+    if (!isShopType) return;
+    applyDefaultPlayerObserverOwnership(data2);
+    if (typeof document2?.updateSource === "function" && data2?.ownership) {
+      document2.updateSource({ ownership: data2.ownership });
     }
   });
   CONFIG.Actor.typeLabels ??= {};
@@ -42044,6 +42179,15 @@ Hooks.once("ready", (app, html, data) => {
   }
   registerSettings();
 });
+function applyDefaultPlayerObserverOwnership(data) {
+  if (!data || !safeGetSetting(MODULE_ID, "defaultPlayerObserver", false)) return;
+  const levels = CONST?.DOCUMENT_OWNERSHIP_LEVELS;
+  if (levels?.OBSERVER == null) return;
+  data.ownership = foundry.utils.deepClone(data.ownership ?? { default: levels.NONE });
+  if (data.ownership.default === void 0 || data.ownership.default === levels.NONE) {
+    data.ownership.default = levels.OBSERVER;
+  }
+}
 Hooks.on("renderSettingsConfig", (app, html, context) => {
   if (game.user.isGM) {
     const uiSettingElement = $(`[data-setting-id="${MODULE_ID}.showButtonInSideBar"]`, html);
@@ -42052,13 +42196,21 @@ Hooks.on("renderSettingsConfig", (app, html, context) => {
         `<h4 class="gas-settings-h4">${game.i18n.localize(`${MODULE_ID}.Setting.UI.Name`)}</h4>`
       );
     }
+    const accessSettingElement = $(`[data-setting-id="${MODULE_ID}.defaultPlayerObserver"]`, html);
+    if (accessSettingElement.length) {
+      accessSettingElement.before(
+        `<h4 class="gas-settings-h4">${game.i18n.localize(`${MODULE_ID}.Setting.PlayerAccess.Name`)}</h4>`
+      );
+    }
   }
 });
 Hooks.on("activateActorDirectory", async (app) => {
   renderShopStudioSidebarButton(app);
+  hideShopsFromPlayerActorDirectory(app);
 });
 Hooks.on("renderActorDirectory", async (app, html) => {
   renderShopStudioSidebarButton(app);
+  hideShopsFromPlayerActorDirectory(app, html);
 });
 Hooks.on("renderApplication", (app, html) => {
   renderShopTypeInCreateActorApplication(app, html);
