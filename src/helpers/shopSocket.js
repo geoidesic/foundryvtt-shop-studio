@@ -576,7 +576,9 @@ async function applyPurchase({ requestId, shopId, shopUuid: requestedShopUuid, t
         errors.push(...credit.errors);
       }
       await appendShopTransactions(shop, transactions);
-      await shop.setFlag(MODULE_ID, `basket.${targetActorId}`, []);
+      const remainingBasket = sanitizeBasket(shop.getFlag(MODULE_ID, `basket.${targetActorId}`) ?? [])
+        .filter((entry) => entry.direction === 'sell');
+      await shop.setFlag(MODULE_ID, `basket.${targetActorId}`, remainingBasket);
     }
   }
 
@@ -644,23 +646,38 @@ async function applySell({ requestId, shopId, shopUuid, targetActorId, basket, u
         userId,
       });
 
-      for (const entry of basket ?? []) {
+      // Sell qty was already reserved (removed/reduced on the source actor) when
+      // the item was added to the basket. Confirm from the reserved basket flag
+      // + sourceItemData — do not look up / remove the live actor item again.
+      const reservedByItem = indexBasket(
+        sanitizeBasket(shop.getFlag(MODULE_ID, `basket.${targetActorId}`) ?? []),
+      );
+      const sellEntries = (basket ?? []).map((entry) => {
+        const reserved = reservedByItem.get(entry.itemId);
+        return {
+          ...entry,
+          sourceActorId: entry.sourceActorId ?? reserved?.sourceActorId ?? targetActorId,
+          sourceItemData: entry.sourceItemData ?? reserved?.sourceItemData ?? null,
+          quantity: Number(entry.quantity ?? reserved?.quantity ?? 1),
+          price: entry.price ?? reserved?.price,
+        };
+      });
+
+      for (const entry of sellEntries) {
         const sourceActor = resolveShopTargetActor(shop, entry.sourceActorId ?? targetActorId);
         if (!sourceActor) {
           errors.push(`Source actor for ${entry.itemName} not found`);
           continue;
         }
-        const sourceItem = sourceActor.items.get(entry.itemId);
-        if (!sourceItem) {
-          errors.push(`Item ${entry.itemName} not found on source actor`);
-          continue;
+        if (!entry.sourceItemData) {
+          const sourceItem = sourceActor.items.get(entry.itemId);
+          if (!sourceItem) {
+            errors.push(`Item ${entry.itemName} not found on source actor`);
+            continue;
+          }
+          entry.sourceItemData = sourceItem.toObject();
         }
         const qty = Number(entry.quantity ?? 1);
-        const available = Number(sourceItem.system?.quantity ?? 1);
-        if (available < qty) {
-          errors.push(`Insufficient quantity of ${entry.itemName} to sell`);
-          continue;
-        }
         if (qty <= 0) {
           errors.push(`Invalid quantity for ${entry.itemName}`);
         }
@@ -671,23 +688,31 @@ async function applySell({ requestId, shopId, shopUuid, targetActorId, basket, u
       }
 
       if (errors.length === 0) {
-        for (const entry of basket ?? []) {
+        for (const entry of sellEntries) {
           const sourceActor = resolveShopTargetActor(shop, entry.sourceActorId ?? targetActorId);
-          const sourceItem = sourceActor.items.get(entry.itemId);
           const qty = Number(entry.quantity ?? 1);
-          const available = Number(sourceItem.system?.quantity ?? 1);
+          const reserved = reservedByItem.get(entry.itemId);
+          const alreadyReserved = Boolean(reserved?.sourceItemData);
 
-          if (available > qty) {
-            await sourceActor.updateEmbeddedDocuments('Item', [
-              { _id: entry.itemId, 'system.quantity': available - qty },
-            ]);
-          } else {
-            await sourceActor.deleteEmbeddedDocuments('Item', [entry.itemId]);
+          // Only remove from the actor when this sell was not already reserved
+          // via applyBasket (legacy / unreserved entries).
+          if (!alreadyReserved && sourceActor) {
+            const sourceItem = sourceActor.items.get(entry.itemId);
+            if (sourceItem) {
+              const available = Number(sourceItem.system?.quantity ?? 1);
+              if (available > qty) {
+                await sourceActor.updateEmbeddedDocuments('Item', [
+                  { _id: entry.itemId, 'system.quantity': available - qty },
+                ]);
+              } else {
+                await sourceActor.deleteEmbeddedDocuments('Item', [entry.itemId]);
+              }
+            }
           }
 
-          const itemData = sourceItem.toObject();
+          const itemData = foundry.utils.deepClone(entry.sourceItemData);
           delete itemData._id;
-          itemData.system.quantity = qty;
+          itemData.system = { ...(itemData.system ?? {}), quantity: qty };
           await shop.createEmbeddedDocuments('Item', [itemData]);
 
           transactions.push({
@@ -720,7 +745,9 @@ async function applySell({ requestId, shopId, shopUuid, targetActorId, basket, u
           errors.push(...credit.errors);
         }
         await appendShopTransactions(shop, transactions);
-        await shop.setFlag(MODULE_ID, `basket.${targetActorId}`, []);
+        const remainingBasket = sanitizeBasket(shop.getFlag(MODULE_ID, `basket.${targetActorId}`) ?? [])
+          .filter((entry) => entry.direction !== 'sell');
+        await shop.setFlag(MODULE_ID, `basket.${targetActorId}`, remainingBasket);
       }
     }
   }
