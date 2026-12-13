@@ -366,77 +366,48 @@ function deductCurrencyPart(currency, amount, denomination) {
     return { success: true, currency, remainder: 0 };
   }
 
-  // A payment such as 0.51 gp must be possible when the actor only has gp.
-  // The denomination-by-denomination algorithm below cannot make change from
-  // a higher-value coin when the requested denomination itself is fractional.
-  // Settle conversion-backed currencies in their smallest configured unit so
-  // a 4 gp purse can correctly pay 0.51 gp.
+  // dnd5e-style conversion is "coins per 1 gp" (cp:100, sp:10, gp:1, pp:0.1).
+  // Value of `amount` held coins in the requested denomination is:
+  //   amount * (baseConversion / conversion)
+  // Settle the whole purse in that space, then greedily rebuild change from
+  // highest-value coins down so fractional prices (e.g. 0.51 gp) work.
+  const available = totalCurrencyInDenomination(currency, denomination);
+  if (available + 0.000001 < requestedAmount) {
+    return { success: false, currency, remainder: requestedAmount - available };
+  }
+
   const currenciesWithConversions = getCurrencyEntriesWithConversions();
-  const smallestConversion = Math.min(...currenciesWithConversions.map(([, conversion]) => conversion));
-  if (Number.isFinite(smallestConversion) && smallestConversion > 0) {
-    const unitScale = 1 / smallestConversion;
-    const toUnits = (value) => Math.round(Number(value) * unitScale);
-    const availableUnits = currenciesWithConversions.reduce((sum, [heldDenomination]) => {
-      const conversion = getCurrencyConversion(heldDenomination);
-      return sum + toUnits(getCurrencyValue(currency, heldDenomination) * conversion);
-    }, 0);
-    const requestedUnits = toUnits(requestedAmount * baseConversion);
+  const ordered = [...currenciesWithConversions].sort(([, left], [, right]) => left - right);
+  const nextCurrency = foundry.utils.deepClone(currency);
+  for (const [heldDenomination] of ordered) {
+    nextCurrency[heldDenomination] = 0;
+  }
 
-    if (availableUnits >= requestedUnits) {
-      let remainingUnits = availableUnits - requestedUnits;
-      const nextCurrency = {};
-      for (const [heldDenomination, conversion] of currenciesWithConversions.sort(([, left], [, right]) => right - left)) {
-        const denominationUnits = toUnits(conversion);
-        const count = Math.floor(remainingUnits / denominationUnits);
-        if (count > 0) {
-          nextCurrency[heldDenomination] = count;
-          remainingUnits -= count * denominationUnits;
-        }
-      }
-      if (remainingUnits === 0) return { success: true, currency: nextCurrency, remainder: 0 };
+  let remaining = roundCurrency(available - requestedAmount);
+  for (const [heldDenomination, conversion] of ordered) {
+    const coinValue = baseConversion / conversion;
+    if (!(coinValue > 0)) continue;
+    const count = Math.floor((remaining / coinValue) + 0.000001);
+    if (count > 0) {
+      nextCurrency[heldDenomination] = count;
+      remaining = roundCurrency(remaining - (count * coinValue));
     }
   }
 
-  const currencies = getCurrencyEntriesWithConversions()
-    .filter(([heldDenomination]) => heldDenomination !== denomination)
-    .sort(([, left], [, right]) => right - left);
-  currencies.unshift([denomination, baseConversion]);
-
-  let passes = currencies.length;
-  while (passes > 0) {
-    const nextCurrency = foundry.utils.deepClone(currency);
-    let remainder = requestedAmount;
-
-    for (const [heldDenomination, conversion] of currencies) {
-      nextCurrency[heldDenomination] ??= 0;
-      const multiplier = conversion / baseConversion;
-      const heldAmount = getCurrencyValue(nextCurrency, heldDenomination);
-      const deduct = Math.min(heldAmount, Math.floor((remainder * multiplier) + 0.000001));
-
-      remainder = roundCurrency(remainder - (deduct / multiplier));
-      nextCurrency[heldDenomination] = roundCurrency(heldAmount - deduct);
-
-      if (remainder > 0.000001 && conversion < baseConversion && nextCurrency[heldDenomination] > 0) {
-        const rate = Math.floor(baseConversion / conversion);
-        const breaks = Math.min(nextCurrency[heldDenomination], Math.ceil(remainder / rate));
-        nextCurrency[heldDenomination] = roundCurrency(nextCurrency[heldDenomination] - breaks);
-        nextCurrency[denomination] = roundCurrency(getCurrencyValue(nextCurrency, denomination) + (breaks * rate));
-
-        const change = Math.min(getCurrencyValue(nextCurrency, denomination), remainder);
-        remainder = roundCurrency(remainder - change);
-        nextCurrency[denomination] = roundCurrency(getCurrencyValue(nextCurrency, denomination) - change);
-      }
-
-      if (Math.abs(remainder) <= 0.000001) {
-        return { success: true, currency: nextCurrency, remainder: 0 };
+  if (Math.abs(remaining) > 0.000001) {
+    const smallest = ordered[ordered.length - 1];
+    if (smallest) {
+      const [heldDenomination, conversion] = smallest;
+      const coinValue = baseConversion / conversion;
+      if (coinValue > 0) {
+        nextCurrency[heldDenomination] = roundCurrency(
+          (nextCurrency[heldDenomination] ?? 0) + (remaining / coinValue),
+        );
       }
     }
-
-    currencies.push(currencies.shift());
-    passes -= 1;
   }
 
-  return { success: false, currency, remainder: requestedAmount };
+  return { success: true, currency: nextCurrency, remainder: 0 };
 }
 
 function priceParts(price) {
