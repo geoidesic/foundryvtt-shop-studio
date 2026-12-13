@@ -15,6 +15,7 @@ import { MODULE_ID } from '~/src/helpers/constants';
 import { log, safeGetSetting } from '~/src/helpers/utility';
 import { registerSettings } from '~/src/settings';
 import { renderShopStudioSidebarButton, renderShopTypeInCreateActorApplication } from '~/src/hooks/shopStudioButtons.js';
+import { hideShopsFromPlayerActorDirectory } from '~/src/hooks/actorDirectoryShops.js';
 import { onRenderTokenHUD } from '~/src/hud/shopHUD.js';
 import { registerSocket } from '~/src/helpers/shopSocket.js';
 
@@ -56,6 +57,22 @@ Hooks.once("init", (app, html, data) => {
       
       // Set default shop image
       data.img = 'icons/environment/settlement/warehouse-crates.webp';
+
+      applyDefaultPlayerObserverOwnership(data);
+    }
+  });
+
+  Hooks.on('preCreateActor', (document, data) => {
+    const identity = data?.flags?.[SHOP_FLAG_SCOPE]?.[SHOP_FLAG_KEYS.identity]
+      ?? document?.flags?.[SHOP_FLAG_SCOPE]?.[SHOP_FLAG_KEYS.identity];
+    const isShopType = data?.type === `${MODULE_ID}.shop`
+      || identity?.isShop === true
+      || identity?.kind === SHOP_IDENTITY_KIND;
+    if (!isShopType) return;
+
+    applyDefaultPlayerObserverOwnership(data);
+    if (typeof document?.updateSource === 'function' && data?.ownership) {
+      document.updateSource({ ownership: data.ownership });
     }
   });
 
@@ -102,6 +119,17 @@ Hooks.once("ready", (app, html, data) => {
   registerSettings(app); // ✅ Now in ready phase
 });
 
+function applyDefaultPlayerObserverOwnership(data) {
+  if (!data || !safeGetSetting(MODULE_ID, 'defaultPlayerObserver', false)) return;
+  const levels = CONST?.DOCUMENT_OWNERSHIP_LEVELS;
+  if (levels?.OBSERVER == null) return;
+
+  data.ownership = foundry.utils.deepClone(data.ownership ?? { default: levels.NONE });
+  if (data.ownership.default === undefined || data.ownership.default === levels.NONE) {
+    data.ownership.default = levels.OBSERVER;
+  }
+}
+
 // Settings config UI grouping
 Hooks.on('renderSettingsConfig', (app, html, context) => {
   if (game.user.isGM) {
@@ -110,6 +138,13 @@ Hooks.on('renderSettingsConfig', (app, html, context) => {
     if (uiSettingElement.length) {
       uiSettingElement.before(
         `<h4 class="gas-settings-h4">${game.i18n.localize(`${MODULE_ID}.Setting.UI.Name`)}</h4>`
+      );
+    }
+
+    const accessSettingElement = $(`[data-setting-id="${MODULE_ID}.defaultPlayerObserver"]`, html);
+    if (accessSettingElement.length) {
+      accessSettingElement.before(
+        `<h4 class="gas-settings-h4">${game.i18n.localize(`${MODULE_ID}.Setting.PlayerAccess.Name`)}</h4>`
       );
     }
   }
@@ -121,10 +156,12 @@ Hooks.on('renderSettingsConfig', (app, html, context) => {
 //- For Foundry V13+
 Hooks.on('activateActorDirectory', async (app) => {
   renderShopStudioSidebarButton(app);
+  hideShopsFromPlayerActorDirectory(app);
 });
 //- For Foundry V12
 Hooks.on('renderActorDirectory', async (app, html) => {
   renderShopStudioSidebarButton(app, html);
+  hideShopsFromPlayerActorDirectory(app, html);
 });
 
 // Add a Shop option in the Create Actor dialog and map it to npc + shop identity flags.

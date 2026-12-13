@@ -37,9 +37,21 @@
         "Hint": "Configure the user interface for Shop Studio",
         "Label": "Configure UI"
       },
+      "PlayerAccess": {
+        "Name": "Player Access",
+        "Hint": "Control how players discover and open shops"
+      },
       "showButtonInSideBar": {
         "Name": "Show Button in Sidebar",
         "Hint": "Show the Shop Studio button in the Actors sidebar directory"
+      },
+      "DefaultPlayerObserver": {
+        "Name": "Default Player Observer on Shops",
+        "Hint": "Newly created shops grant Observer ownership to all players by default, so they can open shop sheets (including via token) without manual permission changes. Does not change existing shops."
+      },
+      "HideShopsFromActorDirectory": {
+        "Name": "Hide Shops from Player Actors Directory",
+        "Hint": "Hide shop actors from the Actors sidebar for non-GM users. Players can still open shops they have permission for via tokens or other links."
       },
       "DefaultVendorFunds": {
         "Name": "Default Vendor Funds",

@@ -86,6 +86,24 @@ function registerUISettings() {
     default: true,
     type: Boolean,
   });
+
+  game.settings.register(MODULE_ID, 'defaultPlayerObserver', {
+    name: game.i18n.localize(`${MODULE_ID}.Setting.DefaultPlayerObserver.Name`),
+    hint: game.i18n.localize(`${MODULE_ID}.Setting.DefaultPlayerObserver.Hint`),
+    scope: 'world',
+    config: true,
+    default: false,
+    type: Boolean,
+  });
+
+  game.settings.register(MODULE_ID, 'hideShopsFromActorDirectory', {
+    name: game.i18n.localize(`${MODULE_ID}.Setting.HideShopsFromActorDirectory.Name`),
+    hint: game.i18n.localize(`${MODULE_ID}.Setting.HideShopsFromActorDirectory.Hint`),
+    scope: 'world',
+    config: true,
+    default: false,
+    type: Boolean,
+  });
 }
 
 function registerItemSourcesSettings() {
